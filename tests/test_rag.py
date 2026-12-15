@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import openpyxl
+import pytest
 from docx import Document
 from llama_index.core.embeddings import MockEmbedding
 from llama_index.core.schema import NodeWithScore, TextNode
@@ -30,7 +31,13 @@ def test_registry_updates_do_not_lose_concurrent_collections(tmp_path, monkeypat
     }
 
 
-def test_agent_planner_requests_schema_from_both_providers(monkeypatch):
+@pytest.mark.parametrize(
+    ("ollama_model", "disable_thinking"),
+    [("llama3.2:3b", False), ("qwen3:8b", True)],
+)
+def test_agent_planner_requests_schema_from_both_providers(
+    monkeypatch, ollama_model, disable_thinking
+):
     groq_requests = []
     ollama_requests = []
 
@@ -79,6 +86,7 @@ def test_agent_planner_requests_schema_from_both_providers(monkeypatch):
     )
     monkeypatch.setattr(rag, "urlopen", fake_urlopen)
     monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    monkeypatch.setenv("OLLAMA_PLANNER_MODEL", ollama_model)
 
     for provider in ("ollama", "groq"):
         monkeypatch.setenv("AGENTIC_CRAG_LLM_PROVIDER", provider)
@@ -86,8 +94,13 @@ def test_agent_planner_requests_schema_from_both_providers(monkeypatch):
         assert text == '{"query":"standalone","intent":"answer"}'
 
     expected_schema = rag.STRUCTURED_OUTPUT_SCHEMAS["planner"]
-    assert ollama_requests[0][0]["format"] == expected_schema
-    assert ollama_requests[0][0]["think"] is False
+    ollama_request = ollama_requests[0][0]
+    assert ollama_request["model"] == ollama_model
+    assert ollama_request["format"] == expected_schema
+    if disable_thinking:
+        assert ollama_request["think"] is False
+    else:
+        assert "think" not in ollama_request
     response_format = groq_requests[0]["response_format"]
     assert response_format["type"] == "json_schema"
     assert response_format["json_schema"]["strict"] is True
